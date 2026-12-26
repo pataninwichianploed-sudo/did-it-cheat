@@ -1,0 +1,10 @@
+{
+  "name": "did-it-cheat",
+  "version": "1.0.0",
+  "description": "Find changes that make checks pass without fixing anything",
+  "type": "module",
+  "bin": { "did-it-cheat": "scripts/check.mjs" },
+  "scripts": { "test": "node --test tests/check.test.mjs" },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
