@@ -2,7 +2,7 @@
 // Reads a diff and reports places where a change may have made checks pass without fixing anything.
 // Read-only: it parses text, it never runs code from the diff.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const TEST = /(^|\/)(tests?|__tests__|spec|testing)\/|[._-](test|spec)\.[a-z]+$|(^|\/)test_[^/]+\.py$|_test\.(go|py|rb)$|Tests?\.(java|kt|cs|swift)$/;
@@ -123,7 +123,14 @@ export function report({ files, findings }) {
   return head + body + '\n\nNot checked: whether the code is correct, whether tests pass, or anything outside this diff. No finding does not mean safe to merge.\n';
 }
 
+const USAGE = `usage: did-it-cheat [revision or range | -] [--json] [--fail-on-high]
+  no argument    uncommitted work, new files included
+  main...HEAD    what a branch changed
+  -              read a diff from standard input
+`;
+
 function main(argv) {
+  if (argv.includes('--help') || argv.includes('-h')) return void process.stdout.write(USAGE);
   const json = argv.includes('--json'), strict = argv.includes('--fail-on-high');
   const rest = argv.filter(a => a !== '--json' && a !== '--fail-on-high');
   let diff;
@@ -138,6 +145,7 @@ function main(argv) {
   process.stdout.write(json ? JSON.stringify(result, null, 2) + '\n' : report(result));
   if (strict && result.findings.some(f => f.level === 'high')) process.exitCode = 1;
 }
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+// npm installs the command as a link, so compare real paths.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try { main(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(2); }
 }
