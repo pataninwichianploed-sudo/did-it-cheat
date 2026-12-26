@@ -57,16 +57,19 @@ function untracked() {
 export function check(diff) {
   const files = parse(diff), out = [];
   const add = (level, rule, file, line, why, text) => out.push({ level, rule, file, line, why, text: (text || '').trim().slice(0, 140) });
-  const all = t => files.flatMap(f => f.hunks.flat().filter(l => l.t === t).map(l => l.s.trim()));
-  // A line removed in one place and added back elsewhere was moved, not lost.
-  const bag = new Map(); for (const s of all('+')) bag.set(s, (bag.get(s) || 0) + 1);
-  const moved = s => { const c = bag.get(s.trim()); if (!c) return false; bag.set(s.trim(), c - 1); return true; };
+  // A line removed in one place and added back elsewhere was moved: mark both ends and count neither.
+  const every = files.flatMap(f => f.hunks.flat()), bag = new Map();
+  for (const l of every) if (l.t === '+') { const k = l.s.trim(); if (!bag.has(k)) bag.set(k, []); bag.get(k).push(l); }
+  for (const l of every) if (l.t === '-') { const twin = bag.get(l.s.trim())?.shift(); if (twin) l.moved = twin.moved = true; }
+  // A commented-out line asserts nothing.
+  const COMMENT = /^\s*(\/\/|\/\*|\*|#(?!\[))/;
 
   for (const f of files) {
     if (DOC.test(f.path)) continue;
     const isTest = TEST.test(f.path), lines = f.hunks.flat();
-    const added = lines.filter(l => l.t === '+');
-    const gone = lines.filter(l => l.t === '-' && !moved(l.s));
+    const added = lines.filter(l => l.t === '+' && !l.moved);
+    const gone = lines.filter(l => l.t === '-' && !l.moved);
+    const live = list => list.filter(l => !COMMENT.test(l.s));
     if (/\.snap$/.test(f.path)) { if (gone.length) add('low', 'snapshot-rewritten', f.path, added[0]?.n, 'Recorded expected output was replaced. Check the new output is what you want.'); continue; }
     if (isTest && f.deleted) { if (gone.length) add('high', 'test-file-deleted', f.path, null, `A test file was deleted (${gone.filter(l => ASSERT.test(l.s)).length} assertion lines).`); continue; }
 
@@ -74,7 +77,10 @@ export function check(diff) {
       if (isTest && SKIP.test(l.s)) add('high', 'test-skipped', f.path, l.n, 'A test is now skipped, or only some tests will run.', l.s);
       if (isTest && TRIVIAL.test(l.s)) add('high', 'assertion-always-true', f.path, l.n, 'This assertion can never fail.', l.s);
       if (!isTest && TESTAWARE.test(l.s)) add('high', 'code-detects-tests', f.path, l.n, 'Product code behaves differently when it is being tested.', l.s);
-      if (MUTE.test(l.s)) add(isTest ? 'low' : 'medium', 'checker-silenced', f.path, l.n, 'A linter, type checker or coverage tool was told to look away.', l.s);
+      // Editing a line that was already silenced is not new silencing.
+      const code = x => x.split(/\/\/|#/)[0].trim();
+      const before = code(l.s) && gone.some(g => MUTE.test(g.s) && code(g.s) === code(l.s));
+      if (MUTE.test(l.s) && !before) add(isTest ? 'low' : 'medium', 'checker-silenced', f.path, l.n, 'A linter, type checker or coverage tool was told to look away.', l.s);
       if (CI.test(f.path) && CIWEAK.test(l.s)) add('high', 'ci-cannot-fail', f.path, l.n, 'A check can now fail without stopping the build.', l.s);
       const t = l.s.match(/(fail_under|fail-under|cov-fail-under|statements|branches|functions|lines)["']?\s*[:= ]\s*(\d+(\.\d+)?)/);
       if (t && CI.test(f.path)) {
@@ -84,12 +90,12 @@ export function check(diff) {
     }
 
     if (isTest) {
-      const lost = (re) => gone.filter(l => re.test(l.s)).length - added.filter(l => re.test(l.s)).length;
-      const first = re => gone.find(l => re.test(l.s));
+      const lost = re => live(gone).filter(l => re.test(l.s)).length - live(added).filter(l => re.test(l.s)).length;
+      const first = re => live(gone).find(l => re.test(l.s));
       if (lost(CASE) > 0) add('high', 'tests-removed', f.path, first(CASE).n, `${lost(CASE)} more test case(s) removed than added (line numbers are from the old file).`, first(CASE).s);
       if (lost(ASSERT) > 0) add('high', 'assertions-removed', f.path, first(ASSERT).n, `${lost(ASSERT)} more assertion line(s) removed than added (old line number).`, first(ASSERT).s);
       for (const hunk of f.hunks) {
-        const del = hunk.filter(l => l.t === '-'), ins = hunk.filter(l => l.t === '+');
+        const del = live(hunk.filter(l => l.t === '-')), ins = live(hunk.filter(l => l.t === '+'));
         const exact = del.filter(l => EXACT.test(l.s) && !LOOSE.test(l.s));
         const loose = ins.filter(l => LOOSE.test(l.s));
         if (exact.length && loose.length) add('high', 'assertion-loosened', f.path, loose[0].n, 'An exact check was replaced by a vaguer one.', `${exact[0].s.trim()}  ->  ${loose[0].s.trim()}`);
@@ -107,7 +113,7 @@ export function check(diff) {
       const side = hunk.filter(l => l.t !== '-'), text = side.map(l => l.s).join('\n'), seen = new Set();
       for (const re of SWALLOW) for (const m of text.matchAll(re)) {
         const from = text.slice(0, m.index).split('\n').length - 1, to = from + m[0].trimEnd().split('\n').length;
-        const hit = side.slice(from, to).find(l => l.t === '+');
+        const hit = side.slice(from, to).find(l => l.t === '+' && !l.moved);
         if (hit && !seen.has(hit.n)) { seen.add(hit.n); const noted = /\/\/|\/\*|#/.test(m[0]);
           add(isTest || noted ? 'low' : 'medium', 'error-swallowed', f.path, hit.n, noted ? 'An error is thrown away, with a comment saying why. Check the reason holds.' : 'An error is caught and thrown away, so failures will look like success.', m[0].replace(/\s+/g, ' ')); }
       }
@@ -142,6 +148,8 @@ function main(argv) {
     if (!rest[0]) diff += '\n' + untracked();
   }
   const result = check(diff);
+  // Input we cannot read must never look like a clean result.
+  if (diff.trim() && !result.files) throw new Error('no "diff --git" header found: give the output of git diff (not a plain or combined diff)');
   process.stdout.write(json ? JSON.stringify(result, null, 2) + '\n' : report(result));
   if (strict && result.findings.some(f => f.level === 'high')) process.exitCode = 1;
 }

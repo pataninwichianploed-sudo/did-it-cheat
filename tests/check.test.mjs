@@ -59,3 +59,23 @@ test('reads a real working tree, new files included, without running anything', 
   assert.equal(bad.status, 2);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('commented-out assertions count as removed', () => {
+  assert.ok(rules(d('a.test.js', '-  expect(total).toBe(10);\n+  // expect(total).toBe(10);')).includes('assertions-removed'));
+  assert.ok(rules(d('test_a.py', '-    assert total() == 10\n+    # assert total() == 10')).includes('assertions-removed'));
+});
+
+test('a moved line does not hide a deleted one', () =>
+  assert.ok(rules(d('a.test.js', '-  expect(a).toBe(1);\n+    expect(a).toBe(1);\n-  expect(b).toBe(2);')).includes('assertions-removed')));
+
+test('a moved silencer or skip is not reported as new', () =>
+  assert.deepEqual(rules(d('a.py', '-import os  # noqa\n+import os  # noqa')), []));
+
+test('unreadable input is an error, not a clean result', () => {
+  const script = fileURLToPath(new URL('../scripts/check.mjs', import.meta.url));
+  const r = spawnSync(process.execPath, [script, '-', '--fail-on-high'], { input: '--- a/x\n+++ b/x\n', encoding: 'utf8' });
+  assert.equal(r.status, 2);
+});
+
+test('narrowing an existing silencer is not new silencing', () =>
+  assert.deepEqual(rules(d('a.py', '-import socket  # noqa: F401  # type: ignore\n+import socket  # noqa: F401')), []));

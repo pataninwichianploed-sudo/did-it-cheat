@@ -47,16 +47,22 @@ It only reads text. It never runs code from the diff and sends nothing anywhere.
 
 ## How noisy is it?
 
-Run on 114 recent single-parent commits of Express, Flask, Vite, Requests and Axios (26 December 2026), it flagged 9 commits. Reading the ones that lost tests: they were honest changes (a feature reworked, a dependency upgraded). A finding means **read this**, not **someone cheated**.
+Run on 114 recent single-parent commits of Express, Flask, Vite, Requests and Axios (26 December 2026), it flagged 6 commits with 14 places:
 
-No study of how many real cheats it catches has been done. The planted examples in `tests/` are what it is known to catch.
+- 6 lost tests or assertions, in commits that reworked the code under test
+- 5 newly added `# type: ignore`, `# noqa` or `@ts-expect-error` comments
+- 3 empty `catch` blocks with a comment explaining why (reported as low)
+
+Each pointed at something that really changed. None looked like cheating, which is what you would expect from well-reviewed projects. A finding means **read this**, not **someone cheated**.
+
+How many real cheats it catches has not been measured. The planted examples in `tests/` were written together with the rules.
 
 ## What it misses
 
-It matches patterns. It will not notice a mock that replaces the thing under test, an answer hard-coded to fit the test input, a test that was weak from the start, or wrong code with no test. Comments and strings that look like code can set it off. No finding does not mean safe to merge.
+It matches patterns. It will not notice a mock that replaces the thing under test, an answer hard-coded to fit the test input, a test that was weak from the start, or wrong code with no test. Counts are net per file, so removing a strong assertion while adding an unrelated easy one cancels out. Comments and strings that look like code can set it off. No finding does not mean safe to merge.
 
 ## Related
 
-[make-no-mistakes](https://github.com/momomuchu/make-no-mistakes) locks tests before the agent starts, and [catch-22](https://github.com/Maftuuh1922/catch-22-skill) handles tests that cannot all pass. This one needs no setup and works on a diff you already have.
+[catch-22](https://github.com/Maftuuh1922/catch-22-skill) overlaps a lot: its `c22 tamper` command flags many of the same test edits, it also finds tests that contradict each other, and it publishes benchmarks. Use it if you work in Python or JavaScript and want that depth. did-it-cheat is one file of JavaScript, reads any diff including a pasted one, and also looks at swallowed errors, silenced linters and lowered coverage thresholds. [make-no-mistakes](https://github.com/momomuchu/make-no-mistakes) locks tests before the agent starts.
 
 MIT licence.
