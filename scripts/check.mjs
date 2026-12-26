@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Reads a diff and reports places where a change may have made checks pass without fixing anything.
 // Read-only: it parses text, it never runs code from the diff.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -142,8 +142,11 @@ function main(argv) {
   let diff;
   if (rest[0] === '-') diff = readFileSync(0, 'utf8');
   else {
-    const range = rest[0] || 'HEAD';
+    let range = rest[0] || 'HEAD';
     if (range.startsWith('-')) throw new Error(`not a revision: ${range}`);
+    // A repository with no commit yet has no HEAD: compare with the empty tree.
+    if (!rest[0] && spawnSync('git', ['rev-parse', '-q', '--verify', 'HEAD']).status !== 0)
+      range = execFileSync('git', ['hash-object', '-t', 'tree', '--stdin'], { input: '', encoding: 'utf8' }).trim();
     diff = execFileSync('git', ['-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', range, '--'], { encoding: 'utf8', maxBuffer: 1 << 28 });
     if (!rest[0]) diff += '\n' + untracked();
   }

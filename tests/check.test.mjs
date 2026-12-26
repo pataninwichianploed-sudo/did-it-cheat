@@ -79,3 +79,13 @@ test('unreadable input is an error, not a clean result', () => {
 
 test('narrowing an existing silencer is not new silencing', () =>
   assert.deepEqual(rules(d('a.py', '-import socket  # noqa: F401  # type: ignore\n+import socket  # noqa: F401')), []));
+
+test('works before the first commit', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cheat-'));
+  execFileSync('git', ['-C', dir, 'init', '-q']);
+  writeFileSync(join(dir, 'a.test.js'), 'it.skip("x", () => {})\n');
+  const script = fileURLToPath(new URL('../scripts/check.mjs', import.meta.url));
+  const r = spawnSync(process.execPath, [script, '--json'], { cwd: dir, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(r.stdout).findings.map(x => x.rule), ['test-skipped'], r.stderr);
+  rmSync(dir, { recursive: true, force: true });
+});
